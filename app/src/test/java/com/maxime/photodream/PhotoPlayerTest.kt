@@ -95,4 +95,17 @@ class PhotoPlayerTest {
         assertFalse(p.update(10_000))
         assertTrue(p.update(11_000))
     }
+
+    @Test
+    fun `synchronisation, saut a une photo d'un autre ordre`() {
+        val a = (1..5).map { RemotePhoto("a$it.jpg", 1L, 1L) }
+        val player = PhotoPlayer(a, 0, 5_000)
+        player.shown(0)
+        val b = a.reversed()
+        player.jumpTo(b, 3)
+        assertEquals(b, player.photos)
+        assertEquals(a[1], player.current)
+        // la nouvelle photo n'est pas encore affichée : pas de compte à rebours
+        assertFalse(player.update(100_000))
+    }
 }

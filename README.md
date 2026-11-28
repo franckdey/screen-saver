@@ -211,6 +211,40 @@ Le diaporama reprend là où il s'était arrêté la fois précédente. Le lieu 
 dossier et le nom) s'affichent en bas à gauche, la position (« 12 / 340 ») en bas à droite.
 Les photos regardées comptent comme vues pour la mosaïque, comme d'habitude.
 
+### Synchroniser la télé et la tablette
+
+Avec le réglage **« Synchroniser avec mes autres appareils : oui »**, activé sur chaque
+appareil, la télé, la tablette (ou un téléphone) montrent **la même photo au même moment**,
+et passent ensemble à la suivante.
+
+Les appareils ne se parlent pas : chacun calcule, d'après l'heure (réglée automatiquement par
+Internet sur Android), quelle photo montrer. Il n'y a donc rien à relier, et un appareil qui
+démarre plus tard rejoint les autres dès la photo suivante. Pour que ça marche, il faut sur chaque
+appareil :
+
+- les **mêmes dossiers réseau** (et la même coche « Inclure les sous-dossiers », « Photos du web »,
+  « Vidéos du NAS ») ;
+- le **même diaporama** : mosaïque animée sur les deux, ou diaporama simple sur les deux ;
+- la **même durée** (« Durée en plein écran » pour la mosaïque, « Durée par photo » pour le
+  diaporama simple) et le **même ordre** (aléatoire ou dossier par dossier).
+
+Dans la mosaïque, seule la photo agrandie est commune : les vignettes autour restent tirées au
+hasard sur chaque appareil. En ordre aléatoire, chaque photo passe une fois par tour, dans un
+ordre qui change à chaque tour, le même sur tous les appareils.
+
+Pendant le diaporama synchronisé :
+
+- **OK** (pause) fige la photo sur cet appareil seulement ; à la reprise, il rejoint les autres ;
+- dans le diaporama simple, **gauche / droite** permettent de feuilleter librement ; au bout de
+  30 secondes sans appui, l'appareil rejoint les autres ;
+- dans la mosaïque, la flèche gauche (retour en arrière) n'est pas disponible ;
+- une vidéo s'arrête à la fin de la durée de la photo, pour rester en phase.
+
+Si les deux appareils ne montrent pas la même photo, vérifier qu'ils ont bien les mêmes
+réglages, et que l'heure est réglée automatiquement (*Paramètres › Système › Date et heure*).
+Juste après l'ajout de photos sur le NAS, il peut falloir le temps que chaque appareil relise
+le dossier (au lancement suivant du diaporama).
+
 ### Zoomer dans une photo
 
 Quand une photo est affichée en grand (mosaïque, photo choisie avec la flèche bas, ou diaporama
@@ -338,6 +372,7 @@ Changer ce réglage relit le dossier au lancement suivant.
 - `SlideshowView.kt` : le dessin de l'animation (vignettes, zoom, cadre, textes).
 - `Timeline.kt` : le déroulé de chaque photo, la pause et la reprise (sans dessin, testé).
 - `PhotoPlayer.kt` : l'ordre et la minuterie du diaporama simple (sans dessin, testé).
+- `SyncSchedule.kt` : la synchronisation entre appareils, quelle photo à quelle heure (testé).
 - `PhotoZoom.kt` : le zoom dans une photo, crans et déplacements (sans dessin, testé).
 - `PhotoDreamService.kt` : l'économiseur d'écran Android (*DreamService*).
 - `SlideshowActivity.kt` : le diaporama lancé à la main.

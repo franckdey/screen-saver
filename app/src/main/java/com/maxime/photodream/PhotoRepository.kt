@@ -257,6 +257,9 @@ class PhotoRepository(
         }
     }
 
+    /** Toutes les photos de la liste, telles que lues (la liste change d'objet quand elle est relue). */
+    val allPhotos: List<RemotePhoto> get() = photos
+
     /** Toutes les photos, dossier par dossier et par nom, pour le diaporama simple. */
     fun orderedPhotos(): List<RemotePhoto> = PhotoPlayer.ordered(photos)
 

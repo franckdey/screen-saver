@@ -19,10 +19,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.min
@@ -134,6 +136,24 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
 
     /** Vrai pendant le zoom : les flèches servent alors à se déplacer, maintenues ou non. */
     val zoomed get() = zoom != null
+
+    // --- Synchronisation avec les autres appareils ---------------------------------------------
+
+    /**
+     * Avec l'option « Synchroniser avec mes autres appareils » : quelle photo à quelle heure, le même
+     * calcul sur la télé et sur la tablette. Un créneau = une photo (son cycle complet dans la mosaïque).
+     */
+    private val schedule: SyncSchedule? = when {
+        !prefs.sync -> null
+        simple -> SyncSchedule(prefs.simpleSeconds * 1000L, prefs.simpleRandom)
+        else -> SyncSchedule(Timeline.cycleMs(holdMs), prefs.mosaicRandom)
+    }
+    /** Mosaïque synchronisée : créneau de la photo en cours de préparation (ou déjà prête). */
+    private var syncSlot = Long.MIN_VALUE
+    /** Diaporama simple synchronisé : après gauche / droite, il suit son propre rythme jusque-là. */
+    private var syncDetachedUntil = 0L
+    /** Vrai tant que le diaporama simple ne suit pas l'heure (pause, gauche / droite). */
+    private var syncDetached = false
 
     // --- Diaporama simple ---------------------------------------------------------------------
 
@@ -280,12 +300,107 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         if (repo.offline) {
             showNotice("NAS injoignable, photos déjà en cache (${repo.lastError})", 10_000)
         }
+        if (schedule != null) {
+            prepareSync()
+            showNotice("Synchronisé avec tes autres appareils", 4_000)
+        }
         if (simple) startSimple() else {
             scope?.launch { fillMosaic() }
             requestNext()
         }
         // démarré sur la liste mémorisée : on la remet à jour sans interrompre le diaporama
-        if (repo.usedSavedListing) scope?.launch { repo.refresh() }
+        if (repo.usedSavedListing) scope?.launch { if (repo.refresh() && schedule != null) prepareSync() }
+    }
+
+    /**
+     * Calcule à l'avance (hors du fil de l'affichage) l'ordre du tour en cours :
+     * sur un gros dossier, il faut un moment.
+     */
+    private suspend fun prepareSync() {
+        val s = schedule ?: return
+        val photos = repo.allPhotos
+        if (photos.isEmpty()) return
+        withContext(Dispatchers.Default) {
+            val slot = s.slotAt(System.currentTimeMillis())
+            s.photoAt(slot, photos)
+        }
+    }
+
+    /** Le créneau en cours, et l'instant (horloge de l'animation) où il a commencé. */
+    private fun syncNow(s: SyncSchedule, now: Long): Pair<Long, Long> {
+        val wall = System.currentTimeMillis()
+        val slot = s.slotAt(wall)
+        return slot to now - (wall - s.slotStart(slot))
+    }
+
+    /**
+     * Mosaïque synchronisée, à chaque image : la photo du créneau qui vient de commencer (ou du
+     * suivant) est préparée, et le déroulé attend l'heure exacte pour la faire sortir.
+     */
+    private fun syncMosaic(now: Long) {
+        val s = schedule ?: return
+        if (!listed) return
+        val (slot, start) = syncNow(s, now)
+        // juste après le début d'un créneau, sa photo peut encore partir ; sinon, celle du suivant
+        val wanted = if (timeline.phase == Timeline.Phase.WAIT && now - start < Timeline.SYNC_LATE_MS) slot else slot + 1
+        timeline.syncStart = start + (wanted - slot) * s.periodMs
+        if (wanted != syncSlot) loadSyncSlot(wanted)
+    }
+
+    private fun loadSyncSlot(slot: Long) {
+        val sc = scope ?: return
+        val photo = schedule?.photoAt(slot, repo.allPhotos) ?: return
+        syncSlot = slot
+        nextIndex = -1
+        nextTarget = null
+        if (next?.photo == photo) return
+        // une photo prévue pour un créneau déjà passé ne sert plus
+        next = null
+        val gen = ++loadGen
+        loadingNext = true
+        sc.launch {
+            val loaded = repo.loadPhoto(photo, blurLevel)
+            if (gen != loadGen) return@launch
+            next = loaded
+            loadingNext = false
+            if (loaded == null && current == null) {
+                showNotice("Impossible de charger la photo : " + (repo.lastError ?: "raison inconnue"), 8_000)
+            }
+        }
+    }
+
+    /**
+     * Diaporama simple synchronisé : la photo suit l'heure, sauf en pause ou juste après gauche /
+     * droite. Renvoie faux quand le diaporama suit son propre rythme.
+     */
+    private fun syncSimple(f: PhotoPlayer, now: Long): Boolean {
+        val s = schedule ?: return false
+        if (f.paused || now < syncDetachedUntil) {
+            syncDetached = true
+            return false
+        }
+        val photos = repo.allPhotos
+        if (photos.isEmpty()) return true
+        val (round, pos) = s.position(s.slotAt(System.currentTimeMillis()), photos.size)
+        val order = s.order(round, photos)
+        if (order !== f.photos || pos != f.index) {
+            f.jumpTo(order, pos)
+            simpleForward = true
+            simpleEnsure()
+        }
+        if (syncDetached) {
+            syncDetached = false
+            showNotice("De nouveau synchronisé avec tes autres appareils", 3_000)
+        }
+        return true
+    }
+
+    /** La photo qui suivra dans le diaporama simple (synchronisé : celle du créneau suivant). */
+    private fun simpleUpcoming(f: PhotoPlayer): RemotePhoto {
+        val s = schedule
+        if (s == null || syncDetached || f.index < f.photos.size - 1) return f.peekNext()
+        // dernière photo du tour : le tour suivant a un autre ordre
+        return s.photoAt(s.slotAt(System.currentTimeMillis()) + 1, repo.allPhotos) ?: f.peekNext()
     }
 
     private suspend fun fillMosaic() {
@@ -302,6 +417,8 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         // Un gros dossier peut mettre longtemps à être parcouru : on attend la liste
         // au lieu d'annoncer une erreur.
         if (!listed || loadingNext || next != null) return
+        // synchronisé : c'est l'heure qui choisit la photo (voir syncMosaic)
+        if (schedule != null) return
         val s = scope ?: return
         // après un retour en arrière, on rejoue la suite avant de montrer de nouvelles photos
         history.replayIndex()?.let { loadFromHistory(it); return }
@@ -565,6 +682,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
     /** Passe tout de suite à la photo suivante. */
     fun skip() {
         val f = player ?: return timeline.skip()
+        leaveSync()
         simpleForward = true
         f.next()
         simpleEnsure()
@@ -573,12 +691,17 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
     /** Revient à la photo précédente ; chaque appui remonte d'une photo de plus. */
     fun previous() {
         player?.let { f ->
+            leaveSync()
             simpleForward = false
             f.previous()
             simpleEnsure()
             return
         }
         if (!listed) return
+        if (schedule != null) {
+            showNotice("Pas de retour en arrière quand la mosaïque est synchronisée", 3_000)
+            return
+        }
         val pending = nextIndex.takeIf { it >= 0 && (next != null || loadingNext) }
         // sans photo à l'écran, la « précédente » est celle qui vient de repartir
         val base = pending ?: if (current != null) history.shown else history.shown + 1
@@ -592,6 +715,13 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         next = null
         loadFromHistory(target)
         timeline.skip()
+    }
+
+    /** Diaporama simple synchronisé : gauche / droite le laisse libre un moment, puis il rejoint les autres. */
+    private fun leaveSync() {
+        if (schedule == null) return
+        syncDetachedUntil = SystemClock.uptimeMillis() + SYNC_REJOIN_MS
+        syncDetached = true
     }
 
     private fun loadFromHistory(index: Int) {
@@ -615,6 +745,14 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
 
     /** Démarre le diaporama simple, là où le précédent s'était arrêté. */
     private fun startSimple() {
+        schedule?.let { s ->
+            val photos = repo.allPhotos
+            if (photos.isEmpty()) return
+            val (round, pos) = s.position(s.slotAt(System.currentTimeMillis()), photos.size)
+            player = PhotoPlayer(s.order(round, photos), pos, prefs.simpleSeconds * 1000L)
+            simpleEnsure()
+            return
+        }
         val random = prefs.simpleRandom
         val list = if (random) repo.randomOrderPhotos() else repo.orderedPhotos()
         if (list.isEmpty()) return
@@ -638,12 +776,13 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         if (simpleShown?.photo != wanted) {
             simpleCache[wanted]?.let { simpleDisplay(it) } ?: simpleLoad(wanted)
         }
+        val upcoming = simpleUpcoming(f)
         if (simpleShown?.photo == wanted) {
-            simpleLoad(f.peekNext())
+            simpleLoad(upcoming)
             simpleLoad(f.peekPrevious())
         }
         // on ne garde en mémoire que la photo affichée et ses deux voisines
-        val keep = setOf(wanted, f.peekNext(), f.peekPrevious())
+        val keep = setOf(wanted, upcoming, f.peekPrevious())
         simpleCache.keys.retainAll(keep)
     }
 
@@ -668,7 +807,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
             val loaded = repo.loadFull(photo)
             simpleLoading.remove(photo)
             val f = player ?: return@launch
-            if (loaded != null && photo == f.peekNext() && photo != f.current && prefs.simpleRandom &&
+            if (loaded != null && schedule == null && photo == f.peekNext() && photo != f.current && prefs.simpleRandom &&
                 simpleDeferred < MAX_SIMPLE_DEFERRED && Variety.tooClose(simpleShown?.print, loaded.print)
             ) {
                 // en aléatoire, la suivante ressemble trop à celle affichée : elle passe plus loin
@@ -676,6 +815,8 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
             } else if (loaded != null) {
                 simpleCache[photo] = loaded
             } else if (photo == f.current) {
+                // synchronisé : la photo précédente reste jusqu'au créneau suivant
+                if (schedule != null && !syncDetached) return@launch
                 // photo illisible : on passe à la suivante, sans boucler sans fin
                 if (++simpleFailures >= f.photos.size) {
                     status = "Impossible de charger les photos : " + (repo.lastError ?: "raison inconnue")
@@ -815,11 +956,13 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
             drawZoom(canvas, z, dt)
         } else if (simple) {
             if (f != null) {
-                // une vidéo reste à l'écran jusqu'à sa fin
-                f.held = simpleShown?.let { it.video != null && it !== videoDone && it.photo == f.current } == true
-                if (f.update(now)) {
-                    simpleForward = true
-                    simpleEnsure()
+                if (!syncSimple(f, now)) {
+                    // une vidéo reste à l'écran jusqu'à sa fin
+                    f.held = simpleShown?.let { it.video != null && it !== videoDone && it.photo == f.current } == true
+                    if (f.update(now)) {
+                        simpleForward = true
+                        simpleEnsure()
+                    }
                 }
                 drawSimple(canvas, f, now)
             }
@@ -837,7 +980,9 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
             drawPhoto(canvas, viewer, viewerTile)
         } else if (tiles.isNotEmpty()) {
             move(dt, now)
-            timeline.held = current?.let { it.video != null && it !== videoDone } == true
+            // synchronisé, une vidéo s'arrête avec le créneau, pour rester en phase avec les autres
+            timeline.held = schedule == null && current?.let { it.video != null && it !== videoDone } == true
+            syncMosaic(now)
             updatePhase(now)
             val zoom = drawPhotoParams(now)
             drawMosaic(canvas, now)
@@ -881,7 +1026,8 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
             return
         }
         when {
-            simple -> if (simpleShown === photo) skip()
+            // synchronisé, la photo suivante attend son heure
+            simple -> if (simpleShown === photo && (schedule == null || syncDetached)) skip()
             selecting -> if (viewer === photo) closeViewer()
             current === photo -> timeline.skip()
         }
@@ -1250,5 +1396,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         private const val SELECT_IDLE_MS = 3 * 60_000L
         /** Sans appui pendant ce temps, le zoom s'arrête et le diaporama reprend. */
         private const val ZOOM_IDLE_MS = 3 * 60_000L
+        /** Diaporama simple synchronisé : après gauche / droite, il rejoint les autres appareils au bout de ce temps. */
+        private const val SYNC_REJOIN_MS = 30_000L
     }
 }

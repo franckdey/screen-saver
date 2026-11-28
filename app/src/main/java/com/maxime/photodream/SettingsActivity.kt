@@ -110,6 +110,16 @@ class SettingsActivity : Activity() {
         top.addView(cycler("Ordre du diaporama simple", listOf(false, true), prefs.simpleRandom, ::orderName) {
             prefs.simpleRandom = it
         })
+        // même photo au même moment sur la télé et la tablette, d'après l'heure (voir SyncSchedule)
+        top.addView(cycler("Synchroniser avec mes autres appareils", listOf(false, true), prefs.sync, {
+            if (it) "oui" else "non"
+        }) { prefs.sync = it })
+        top.addView(text(
+            "À activer sur chaque appareil (télé, tablette…). Pour voir la même photo au même moment, il leur faut " +
+                "les mêmes dossiers, le même diaporama (mosaïque ou simple), la même durée et le même ordre. " +
+                "Les vidéos s'arrêtent alors à la fin de la durée de la photo.",
+            14f,
+        ).apply { alpha = 0.7f })
         top.addView(cycler("Effet entre deux photos du diaporama simple", Transition.entries.toList(),
             Transition.of(prefs.simpleTransition), { it.label }) { prefs.simpleTransition = it.key })
         top.addView(cycler("Densité des vignettes (plus = plus petites)", listOf(3, 4, 5, 6), prefs.rows, { "$it" }) {
