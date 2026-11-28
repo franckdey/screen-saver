@@ -160,6 +160,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("simpleRandom", false)
         set(v) = sp.edit().putBoolean("simpleRandom", v).apply()
 
+    /**
+     * Synchronisation avec les autres appareils (télé, tablette…) réglés pareil : la même photo
+     * au même moment, d'après l'heure (voir [SyncSchedule]).
+     */
+    var sync: Boolean
+        get() = sp.getBoolean("sync", false)
+        set(v) = sp.edit().putBoolean("sync", v).apply()
+
     /** Effet de passage d'une photo à l'autre dans le diaporama simple (voir [Transition]). */
     var simpleTransition: String
         get() = sp.getString("simpleTransition", Transition.FADE.key) ?: Transition.FADE.key

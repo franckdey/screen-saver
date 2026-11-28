@@ -40,6 +40,13 @@ class Timeline(private val holdMs: Long) {
     /** Vrai pendant la lecture d'une vidéo : la photo reste en plein écran jusqu'à la fin de la vidéo. */
     var held = false
 
+    /**
+     * Synchronisation avec d'autres appareils : instant (même horloge que [update]) où la prochaine
+     * photo doit sortir de sa vignette, ou -1 sans synchronisation. Une photo prête trop tard
+     * (plus de [SYNC_LATE_MS] après) attend le créneau suivant.
+     */
+    var syncStart = -1L
+
     /** Fixe la photo (ou la prochaine) en plein écran, ou relance le défilement. */
     fun togglePause(now: Long) {
         paused = !paused
@@ -81,15 +88,16 @@ class Timeline(private val holdMs: Long) {
         }
         val elapsed = now - phaseStart
         when (phase) {
-            Phase.WAIT -> if (nextReady && elapsed >= PAUSE_MS) {
-                go(Phase.FADE_IN, now)
+            Phase.WAIT -> if (nextReady && canStart(now, elapsed)) {
+                // synchronisé : le déroulé part de l'heure prévue, même si la photo arrive un peu tard
+                go(Phase.FADE_IN, if (syncStart >= 0) syncStart else now)
                 events += Event.START_PHOTO
             } else if (!nextReady && !loading && elapsed > RETRY_MS) {
                 phaseStart = now
                 events += Event.RETRY_LOAD
             }
-            Phase.FADE_IN -> if (elapsed >= FADE_MS) go(Phase.ZOOM_IN, now)
-            Phase.ZOOM_IN -> if (elapsed >= ZOOM_MS) go(Phase.HOLD, now)
+            Phase.FADE_IN -> if (elapsed >= FADE_MS) next(Phase.ZOOM_IN, FADE_MS, now)
+            Phase.ZOOM_IN -> if (elapsed >= ZOOM_MS) next(Phase.HOLD, ZOOM_MS, now)
             Phase.HOLD -> when {
                 skipRequested -> {
                     skipRequested = false
@@ -98,11 +106,11 @@ class Timeline(private val holdMs: Long) {
                 // photo fixée : le temps d'affichage reste bloqué à mi-parcours
                 // vidéo en cours : pareil, jusqu'à ce qu'elle se termine (skip) ou s'arrête sur une erreur
                 paused || held -> phaseStart = now - min(elapsed, holdMs / 2)
-                elapsed >= holdMs -> go(Phase.ZOOM_OUT, now)
+                elapsed >= holdMs -> next(Phase.ZOOM_OUT, holdMs, now)
             }
-            Phase.ZOOM_OUT -> if (elapsed >= ZOOM_MS) go(Phase.FADE_OUT, now)
+            Phase.ZOOM_OUT -> if (elapsed >= ZOOM_MS) next(Phase.FADE_OUT, ZOOM_MS, now)
             Phase.FADE_OUT -> if (elapsed >= FADE_MS) {
-                go(Phase.WAIT, now)
+                next(Phase.WAIT, FADE_MS, now)
                 events += Event.PHOTO_DONE
             }
         }
@@ -122,6 +130,20 @@ class Timeline(private val holdMs: Long) {
         }
     }
 
+    /** La photo peut-elle sortir de sa vignette maintenant ? */
+    private fun canStart(now: Long, elapsed: Long): Boolean {
+        val start = syncStart
+        return if (start < 0) elapsed >= PAUSE_MS else now >= start && now - start < SYNC_LATE_MS
+    }
+
+    /**
+     * Passe à l'étape [p] une fois la précédente finie après [duration]. Synchronisé, l'étape part
+     * de la fin exacte de la précédente, pour ne pas prendre de retard d'une image à l'autre.
+     */
+    private fun next(p: Phase, duration: Long, now: Long) {
+        go(p, if (syncStart >= 0) minOf(now, phaseStart + duration) else now)
+    }
+
     private fun go(p: Phase, now: Long) {
         phase = p
         phaseStart = now
@@ -133,6 +155,10 @@ class Timeline(private val holdMs: Long) {
         const val PAUSE_MS = 900L
         const val RETRY_MS = 15_000L
         const val PAUSE_MAX_MS = 60_000L
+        const val SYNC_LATE_MS = 1_500L
+
+        /** Durée d'un cycle complet (attente, apparition, zoom, affichage, retour) pour [holdMs]. */
+        fun cycleMs(holdMs: Long) = PAUSE_MS + 2 * FADE_MS + 2 * ZOOM_MS + holdMs
 
         /** Accélère puis ralentit en douceur. */
         fun ease(t: Float): Float =

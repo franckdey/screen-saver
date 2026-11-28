@@ -63,6 +63,15 @@ class PhotoPlayer(
 
     fun previous() = go(index - 1)
 
+    /** Synchronisation : saute à la photo [i] de [list] (l'ordre du tour en cours). */
+    fun jumpTo(list: List<RemotePhoto>, i: Int) {
+        require(list.isNotEmpty())
+        photos = list
+        index = i.coerceIn(0, list.size - 1)
+        shownAt = -1L
+        held = false
+    }
+
     /** Met en pause ou relance ; à la reprise, la photo reste encore un intervalle entier. */
     fun togglePause(now: Long) {
         paused = !paused

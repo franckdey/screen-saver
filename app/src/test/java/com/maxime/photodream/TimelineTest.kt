@@ -214,4 +214,50 @@ class TimelineTest {
         advance(200)
         assertEquals(Phase.ZOOM_OUT, timeline.phase)
     }
+
+    @Test
+    fun `synchronise, la photo part a l'heure prevue et le cycle dure exactement un creneau`() {
+        val period = Timeline.cycleMs(hold)
+        now = 5_000
+        timeline.syncStart = 10_000
+        // photo prête, mais pas encore l'heure
+        assertTrue(advance(4_900).isEmpty())
+        assertEquals(Phase.WAIT, timeline.phase)
+        assertEquals(listOf(Event.START_PHOTO), advance(200))
+        // un deuxième appareil, dont les images tombent à d'autres moments, reste en phase
+        val other = Timeline(hold).apply { syncStart = 10_000 }
+        var t = 9_993L
+        val events = mutableListOf<Event>()
+        while (t + 17 < 10_000 + period - Timeline.PAUSE_MS) {
+            t += 17
+            events += other.update(t, nextReady = true, loading = false)
+        }
+        assertEquals(listOf(Event.START_PHOTO), events)
+        assertEquals(Phase.FADE_OUT, other.phase)
+        other.update(10_000 + period - Timeline.PAUSE_MS, nextReady = true, loading = false)
+        assertEquals(Phase.WAIT, other.phase)
+        // le créneau suivant : pas avant son heure
+        other.syncStart = 10_000 + period
+        assertTrue(other.update(10_000 + period - 1, nextReady = true, loading = false).isEmpty())
+        assertEquals(listOf(Event.START_PHOTO), other.update(10_000 + period + 5, nextReady = true, loading = false))
+    }
+
+    @Test
+    fun `synchronise, une photo prete trop tard attend le creneau suivant`() {
+        now = 0
+        timeline.syncStart = 1_000
+        advance(1_000 + Timeline.SYNC_LATE_MS + 50, nextReady = false, loading = true)
+        assertTrue(advance(100).isEmpty())
+        assertEquals(Phase.WAIT, timeline.phase)
+    }
+
+    @Test
+    fun `synchronise, une photo un peu en retard rattrape l'heure prevue`() {
+        now = 0
+        timeline.syncStart = 1_000
+        advance(1_500, nextReady = false, loading = true)
+        assertEquals(listOf(Event.START_PHOTO), advance(16))
+        // le déroulé est parti de 1 000 : le fondu est déjà bien avancé
+        assertTrue(timeline.frame(now).alpha > 0.7f)
+    }
 }
