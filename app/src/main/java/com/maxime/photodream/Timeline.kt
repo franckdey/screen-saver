@@ -40,10 +40,20 @@ class Timeline(private val holdMs: Long) {
     /** Vrai pendant la lecture d'une vidéo : la photo reste en plein écran jusqu'à la fin de la vidéo. */
     var held = false
 
+    /** Durée en plein écran de la photo en cours (plus courte pour une photo synchronisée partie en retard). */
+    private var photoHoldMs = holdMs
+
+    /**
+     * Synchronisé : retard au plus, après l'heure prévue, pour qu'une photo parte encore ; il lui
+     * reste alors au moins [SYNC_MIN_HOLD_MS] en plein écran. Plus tard, elle attend le créneau suivant.
+     */
+    fun latestStart(): Long = maxOf(SYNC_LATE_MS, holdMs - SYNC_MIN_HOLD_MS)
+
     /**
      * Synchronisation avec d'autres appareils : instant (même horloge que [update]) où la prochaine
      * photo doit sortir de sa vignette, ou -1 sans synchronisation. Une photo prête trop tard
-     * (plus de [SYNC_LATE_MS] après) attend le créneau suivant.
+     * un peu tard (moins de [SYNC_LATE_MS]) rattrape l'heure prévue ; plus tard, elle reste moins
+     * longtemps en plein écran (voir [latestStart]).
      */
     var syncStart = -1L
 
@@ -89,8 +99,19 @@ class Timeline(private val holdMs: Long) {
         val elapsed = now - phaseStart
         when (phase) {
             Phase.WAIT -> if (nextReady && canStart(now, elapsed)) {
-                // synchronisé : le déroulé part de l'heure prévue, même si la photo arrive un peu tard
-                go(Phase.FADE_IN, if (syncStart >= 0) syncStart else now)
+                val start = syncStart
+                photoHoldMs = holdMs
+                when {
+                    start < 0 -> go(Phase.FADE_IN, now)
+                    // un peu en retard : le déroulé rattrape l'heure prévue
+                    now - start < SYNC_LATE_MS -> go(Phase.FADE_IN, start)
+                    // plus en retard : la photo part tout de suite et reste moins longtemps,
+                    // pour revenir à sa place à l'heure prévue
+                    else -> {
+                        photoHoldMs = holdMs - (now - start)
+                        go(Phase.FADE_IN, now)
+                    }
+                }
                 events += Event.START_PHOTO
             } else if (!nextReady && !loading && elapsed > RETRY_MS) {
                 phaseStart = now
@@ -105,8 +126,8 @@ class Timeline(private val holdMs: Long) {
                 }
                 // photo fixée : le temps d'affichage reste bloqué à mi-parcours
                 // vidéo en cours : pareil, jusqu'à ce qu'elle se termine (skip) ou s'arrête sur une erreur
-                paused || held -> phaseStart = now - min(elapsed, holdMs / 2)
-                elapsed >= holdMs -> next(Phase.ZOOM_OUT, holdMs, now)
+                paused || held -> phaseStart = now - min(elapsed, photoHoldMs / 2)
+                elapsed >= photoHoldMs -> next(Phase.ZOOM_OUT, photoHoldMs, now)
             }
             Phase.ZOOM_OUT -> if (elapsed >= ZOOM_MS) next(Phase.FADE_OUT, ZOOM_MS, now)
             Phase.FADE_OUT -> if (elapsed >= FADE_MS) {
@@ -124,7 +145,7 @@ class Timeline(private val holdMs: Long) {
             Phase.WAIT -> Frame(0f, 0f, 0f)
             Phase.FADE_IN -> Frame(0f, t(FADE_MS), 0f)
             Phase.ZOOM_IN -> Frame(ease(t(ZOOM_MS)), 1f, 0f)
-            Phase.HOLD -> Frame(1f, 1f, t(holdMs))
+            Phase.HOLD -> Frame(1f, 1f, t(photoHoldMs))
             Phase.ZOOM_OUT -> Frame(1f - ease(t(ZOOM_MS)), 1f, 1f)
             Phase.FADE_OUT -> Frame(0f, 1f - t(FADE_MS), 0f)
         }
@@ -133,7 +154,7 @@ class Timeline(private val holdMs: Long) {
     /** La photo peut-elle sortir de sa vignette maintenant ? */
     private fun canStart(now: Long, elapsed: Long): Boolean {
         val start = syncStart
-        return if (start < 0) elapsed >= PAUSE_MS else now >= start && now - start < SYNC_LATE_MS
+        return if (start < 0) elapsed >= PAUSE_MS else now >= start && now - start <= latestStart()
     }
 
     /**
@@ -156,6 +177,7 @@ class Timeline(private val holdMs: Long) {
         const val RETRY_MS = 15_000L
         const val PAUSE_MAX_MS = 60_000L
         const val SYNC_LATE_MS = 1_500L
+        const val SYNC_MIN_HOLD_MS = 3_000L
 
         /** Durée d'un cycle complet (attente, apparition, zoom, affichage, retour) pour [holdMs]. */
         fun cycleMs(holdMs: Long) = PAUSE_MS + 2 * FADE_MS + 2 * ZOOM_MS + holdMs

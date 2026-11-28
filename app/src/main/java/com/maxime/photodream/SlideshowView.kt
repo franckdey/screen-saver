@@ -363,7 +363,8 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         if (!listed) return
         val (slot, start) = syncNow(s, now)
         // juste après le début d'un créneau, sa photo peut encore partir ; sinon, celle du suivant
-        val wanted = if (timeline.phase == Timeline.Phase.WAIT && now - start < Timeline.SYNC_LATE_MS) slot else slot + 1
+        // (en retard, elle part quand même, et reste moins longtemps en plein écran)
+        val wanted = if (timeline.phase == Timeline.Phase.WAIT && now - start <= timeline.latestStart()) slot else slot + 1
         timeline.syncStart = start + (wanted - slot) * s.periodMs
         if (wanted != syncSlot) loadSyncSlot(wanted)
     }
@@ -381,13 +382,28 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         loadingNext = true
         sc.launch {
             val loaded = repo.loadPhoto(photo, blurLevel)
-            if (gen != loadGen) return@launch
-            next = loaded
-            loadingNext = false
-            if (loaded == null && current == null) {
-                showNotice("Impossible de charger la photo : " + (repo.lastError ?: "raison inconnue"), 8_000)
+            if (gen == loadGen) {
+                next = loaded
+                loadingNext = false
+                if (loaded == null && current == null) {
+                    showNotice("Impossible de charger la photo : " + (repo.lastError ?: "raison inconnue"), 8_000)
+                }
             }
+            // la photo d'après est déjà téléchargée, pour être prête à temps elle aussi
+            prefetchSlot(slot + 1)
         }
+    }
+
+    /** Dernière photo téléchargée à l'avance, pour ne pas la redemander à chaque image. */
+    private var prefetched: RemotePhoto? = null
+
+    /** Synchronisé : télécharge dans le cache la photo du créneau [slot], sans l'afficher. */
+    private fun prefetchSlot(slot: Long) {
+        val sc = scope ?: return
+        val photo = schedule?.photoAt(slot, repo.allPhotos) ?: return
+        if (photo == prefetched) return
+        prefetched = photo
+        sc.launch { repo.prefetch(photo) }
     }
 
     /**
@@ -801,6 +817,8 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         if (simpleShown?.photo == wanted) {
             simpleLoad(upcoming)
             simpleLoad(f.peekPrevious())
+            // synchronisé : celle d'après est déjà téléchargée, pour être prête à temps
+            schedule?.let { s -> if (!syncDetached) prefetchSlot(s.slotAt(NetTime.now()) + 2) }
         }
         // on ne garde en mémoire que la photo affichée et ses deux voisines
         val keep = setOf(wanted, upcoming, f.peekPrevious())

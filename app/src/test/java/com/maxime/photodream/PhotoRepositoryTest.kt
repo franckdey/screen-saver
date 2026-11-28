@@ -3,6 +3,7 @@ package com.maxime.photodream
 import android.content.Context
 import android.graphics.Color
 import org.robolectric.RuntimeEnvironment
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -309,5 +310,33 @@ class PhotoRepositoryTest {
         val big = r.loadPhoto(tile.photo, 1)!!
         assertEquals(tile.photo, big.photo)
         assertTrue(r.isSeen(tile.photo))
+    }
+
+    @Test
+    fun `photo telechargee a l'avance, puis affichee sans retourner sur le NAS`() = runTest {
+        val src = FakeSource(photos(3))
+        val r = repo(src)
+        r.load()
+        val photo = r.allPhotos.first()
+        r.prefetch(photo)
+        r.prefetch(photo)
+        assertEquals(1, src.reads[photo.path])
+        assertNotNull(r.loadFull(photo))
+        assertEquals(1, src.reads[photo.path])
+        // téléchargée seulement : elle ne compte pas encore comme vue
+        assertFalse(r.isSeen(r.allPhotos[1]))
+    }
+
+    @Test
+    fun `la meme photo demandee deux fois en meme temps n'est telechargee qu'une fois`() = runTest {
+        val src = FakeSource(photos(1))
+        val r = repo(src)
+        r.load()
+        val photo = r.allPhotos.first()
+        kotlinx.coroutines.coroutineScope {
+            launch { r.prefetch(photo) }
+            launch { r.loadPhoto(photo, 1) }
+        }
+        assertEquals(1, src.reads[photo.path])
     }
 }
