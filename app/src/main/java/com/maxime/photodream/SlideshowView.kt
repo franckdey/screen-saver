@@ -21,10 +21,12 @@ import android.widget.FrameLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.min
@@ -290,6 +292,8 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
     }
 
     private suspend fun start() {
+        // synchronisé : l'heure exacte est demandée pendant la lecture de la liste
+        val clock = if (schedule != null) scope?.async { NetTime.sync() } else null
         val count = repo.load(useSaved = true)
         if (count == 0) {
             status = repo.lastError ?: "Aucune photo trouvée"
@@ -301,8 +305,17 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
             showNotice("NAS injoignable, photos déjà en cache (${repo.lastError})", 10_000)
         }
         if (schedule != null) {
+            // au plus quelques secondes : sans réponse, on part sur l'horloge de l'appareil
+            val offset = withTimeoutOrNull(CLOCK_WAIT_MS) { clock?.await() }
             prepareSync()
-            showNotice("Synchronisé avec tes autres appareils", 4_000)
+            showNotice(syncNotice(offset), 6_000)
+            // l'horloge de l'appareil peut dériver : l'heure exacte est relue de temps en temps
+            scope?.launch {
+                while (true) {
+                    delay(CLOCK_REFRESH_MS)
+                    NetTime.sync()
+                }
+            }
         }
         if (simple) startSimple() else {
             scope?.launch { fillMosaic() }
@@ -321,14 +334,22 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         val photos = repo.allPhotos
         if (photos.isEmpty()) return
         withContext(Dispatchers.Default) {
-            val slot = s.slotAt(System.currentTimeMillis())
+            val slot = s.slotAt(NetTime.now())
             s.photoAt(slot, photos)
         }
     }
 
+    /** Ce qu'on annonce au lancement synchronisé, avec l'écart de l'horloge pour s'y retrouver. */
+    private fun syncNotice(offset: Long?): String {
+        if (offset == null) return "Synchronisé avec tes autres appareils (heure exacte introuvable : horloge de l'appareil)"
+        val seconds = String.format(java.util.Locale.FRANCE, "%.1f", kotlin.math.abs(offset) / 1000f)
+        return "Synchronisé avec tes autres appareils (horloge de l'appareil " +
+            (if (offset >= 0) "en retard" else "en avance") + " de $seconds s, corrigée)"
+    }
+
     /** Le créneau en cours, et l'instant (horloge de l'animation) où il a commencé. */
     private fun syncNow(s: SyncSchedule, now: Long): Pair<Long, Long> {
-        val wall = System.currentTimeMillis()
+        val wall = NetTime.now()
         val slot = s.slotAt(wall)
         return slot to now - (wall - s.slotStart(slot))
     }
@@ -381,7 +402,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         }
         val photos = repo.allPhotos
         if (photos.isEmpty()) return true
-        val (round, pos) = s.position(s.slotAt(System.currentTimeMillis()), photos.size)
+        val (round, pos) = s.position(s.slotAt(NetTime.now()), photos.size)
         val order = s.order(round, photos)
         if (order !== f.photos || pos != f.index) {
             f.jumpTo(order, pos)
@@ -400,7 +421,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         val s = schedule
         if (s == null || syncDetached || f.index < f.photos.size - 1) return f.peekNext()
         // dernière photo du tour : le tour suivant a un autre ordre
-        return s.photoAt(s.slotAt(System.currentTimeMillis()) + 1, repo.allPhotos) ?: f.peekNext()
+        return s.photoAt(s.slotAt(NetTime.now()) + 1, repo.allPhotos) ?: f.peekNext()
     }
 
     private suspend fun fillMosaic() {
@@ -748,7 +769,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         schedule?.let { s ->
             val photos = repo.allPhotos
             if (photos.isEmpty()) return
-            val (round, pos) = s.position(s.slotAt(System.currentTimeMillis()), photos.size)
+            val (round, pos) = s.position(s.slotAt(NetTime.now()), photos.size)
             player = PhotoPlayer(s.order(round, photos), pos, prefs.simpleSeconds * 1000L)
             simpleEnsure()
             return
@@ -1398,5 +1419,9 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         private const val ZOOM_IDLE_MS = 3 * 60_000L
         /** Diaporama simple synchronisé : après gauche / droite, il rejoint les autres appareils au bout de ce temps. */
         private const val SYNC_REJOIN_MS = 30_000L
+        /** Attente au plus de l'heure exacte au lancement. */
+        private const val CLOCK_WAIT_MS = 4_000L
+        /** Relecture de l'heure exacte pendant le diaporama. */
+        private const val CLOCK_REFRESH_MS = 20 * 60_000L
     }
 }

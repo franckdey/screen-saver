@@ -217,8 +217,11 @@ Avec le réglage **« Synchroniser avec mes autres appareils : oui »**, activé
 appareil, la télé, la tablette (ou un téléphone) montrent **la même photo au même moment**,
 et passent ensemble à la suivante.
 
-Les appareils ne se parlent pas : chacun calcule, d'après l'heure (réglée automatiquement par
-Internet sur Android), quelle photo montrer. Il n'y a donc rien à relier, et un appareil qui
+Les appareils ne se parlent pas : chacun calcule, d'après l'heure exacte, quelle photo montrer.
+L'horloge d'une télé ou d'une tablette pouvant avoir quelques secondes d'écart, PhotoDream lit
+l'heure exacte sur un serveur de temps d'Internet (NTP : time.google.com, à défaut
+time.cloudflare.com ou pool.ntp.org) au lancement puis toutes les 20 minutes ; le message du
+lancement dit de combien l'horloge de l'appareil a été corrigée. Il n'y a donc rien à relier, et un appareil qui
 démarre plus tard rejoint les autres dès la photo suivante. Pour que ça marche, il faut sur chaque
 appareil :
 
@@ -373,6 +376,7 @@ Changer ce réglage relit le dossier au lancement suivant.
 - `Timeline.kt` : le déroulé de chaque photo, la pause et la reprise (sans dessin, testé).
 - `PhotoPlayer.kt` : l'ordre et la minuterie du diaporama simple (sans dessin, testé).
 - `SyncSchedule.kt` : la synchronisation entre appareils, quelle photo à quelle heure (testé).
+- `NetTime.kt` : l'heure exacte lue sur un serveur de temps (NTP), pour la synchronisation (testé).
 - `PhotoZoom.kt` : le zoom dans une photo, crans et déplacements (sans dessin, testé).
 - `PhotoDreamService.kt` : l'économiseur d'écran Android (*DreamService*).
 - `SlideshowActivity.kt` : le diaporama lancé à la main.
