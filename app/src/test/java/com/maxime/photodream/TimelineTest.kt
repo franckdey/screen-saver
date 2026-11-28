@@ -246,9 +246,30 @@ class TimelineTest {
     fun `synchronise, une photo prete trop tard attend le creneau suivant`() {
         now = 0
         timeline.syncStart = 1_000
-        advance(1_000 + Timeline.SYNC_LATE_MS + 50, nextReady = false, loading = true)
+        advance(1_000 + timeline.latestStart() + 50, nextReady = false, loading = true)
         assertTrue(advance(100).isEmpty())
         assertEquals(Phase.WAIT, timeline.phase)
+    }
+
+    @Test
+    fun `synchronise, une photo en retard part quand meme et revient a sa place a l'heure prevue`() {
+        val period = Timeline.cycleMs(hold)
+        now = 0
+        timeline.syncStart = 1_000
+        // prête 4 s après l'heure prévue (NAS qui se réveille) : elle part tout de suite
+        advance(5_000, nextReady = false, loading = true)
+        assertEquals(listOf(Event.START_PHOTO), advance(16))
+        val startedAt = now
+        // fondu et zoom complets, mais 4 s de moins en plein écran
+        advance(FADE_MS + ZOOM_MS + 50)
+        assertEquals(Phase.HOLD, timeline.phase)
+        val holdStart = now
+        while (timeline.phase == Phase.HOLD) advance(16)
+        assertTrue(now - holdStart in (hold - 4_016 - 100)..(hold - 4_016 + 100))
+        assertTrue(startedAt > 5_000)
+        // et le cycle finit à l'heure, prêt pour la photo du créneau suivant
+        while (timeline.phase != Phase.WAIT) advance(16)
+        assertTrue(now in (1_000 + period - PAUSE_MS)..(1_000 + period - PAUSE_MS + 32))
     }
 
     @Test

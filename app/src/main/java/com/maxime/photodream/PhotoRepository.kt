@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
@@ -410,10 +412,30 @@ class PhotoRepository(
         seenFile.delete()
     }
 
+    /** Un verrou par photo en cours de téléchargement : la même photo n'est pas téléchargée deux fois à la fois. */
+    private val downloadLocks = HashMap<String, Mutex>()
+
+    /**
+     * Télécharge la photo dans le cache sans la préparer pour l'affichage, pour qu'elle soit prête
+     * à temps plus tard (synchronisation : la photo d'après la suivante).
+     */
+    suspend fun prefetch(photo: RemotePhoto) {
+        withContext(Dispatchers.IO) { localFile(photo) }
+    }
+
     private suspend fun localFile(photo: RemotePhoto): File? {
         if (photo.path.startsWith(CACHE_PREFIX)) {
             return File(cacheDir, photo.path.removePrefix(CACHE_PREFIX)).takeIf { it.exists() }
         }
+        val lock = synchronized(downloadLocks) { downloadLocks.getOrPut(photo.path) { Mutex() } }
+        return try {
+            lock.withLock { cachedOrDownload(photo) }
+        } finally {
+            synchronized(downloadLocks) { if (!lock.isLocked) downloadLocks.remove(photo.path) }
+        }
+    }
+
+    private suspend fun cachedOrDownload(photo: RemotePhoto): File? {
         val file = File(cacheDir, key(photo) + ".jpg")
         val isVideo = Videos.isVideo(photo.path)
         if (file.exists() && (!isVideo || videoFile(file).exists())) {

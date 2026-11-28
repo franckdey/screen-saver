@@ -243,6 +243,12 @@ Pendant le diaporama synchronisé :
 - dans la mosaïque, la flèche gauche (retour en arrière) n'est pas disponible ;
 - une vidéo s'arrête à la fin de la durée de la photo, pour rester en phase.
 
+Chaque appareil télécharge à l'avance la photo suivante et celle d'après, pour qu'elles soient
+prêtes à leur heure. Si une photo arrive quand même en retard (NAS qui se réveille, Wi-Fi lent,
+grosse vidéo), elle s'affiche dès qu'elle est prête et reste un peu moins longtemps en plein
+écran, pour finir en même temps que sur l'autre appareil. Elle n'est sautée que s'il lui
+resterait moins de 3 secondes.
+
 Si les deux appareils ne montrent pas la même photo, vérifier qu'ils ont bien les mêmes
 réglages, et que l'heure est réglée automatiquement (*Paramètres › Système › Date et heure*).
 Juste après l'ajout de photos sur le NAS, il peut falloir le temps que chaque appareil relise
