@@ -203,6 +203,14 @@ class Prefs(context: Context) {
         get() = sp.getInt("videoMax", 60)
         set(v) = sp.edit().putInt("videoMax", v).apply()
 
+    /**
+     * Musique de fond : adresse du dossier réseau où chercher [BackgroundMusic.FILE_NAME]
+     * (dans le dossier ou ses sous-dossiers), ou vide pour aucune musique.
+     */
+    var musicFolder: String
+        get() = sp.getString("musicFolder", "") ?: ""
+        set(v) = sp.edit().putString("musicFolder", v.trim()).apply()
+
     /** Taille maximale du cache local de photos, en Mo. */
     var cacheMb: Int
         get() = sp.getInt("cacheMb", 500)

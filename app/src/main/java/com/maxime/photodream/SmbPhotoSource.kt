@@ -151,6 +151,47 @@ class SmbPhotoSource(
         out
     }
 
+    /**
+     * Cherche le fichier [name] (sans tenir compte des majuscules) dans le dossier choisi, puis dans
+     * ses sous-dossiers, les moins profonds d'abord. [hint] : chemin où il était la dernière fois,
+     * regardé en premier pour ne pas reparcourir tout le NAS. Renvoie null s'il n'y est pas.
+     */
+    suspend fun findFile(name: String, hint: String? = null): RemotePhoto? = withShare { disk ->
+        fun stat(path: String): RemotePhoto? = runCatching {
+            val info = disk.getFileInformation(path)
+            if (info.standardInformation.isDirectory) null
+            else RemotePhoto(path, info.standardInformation.endOfFile, info.basicInformation.lastWriteTime.toEpochMillis())
+        }.getOrNull()
+        val root = location.folder
+        if (hint != null && (root.isEmpty() || hint.startsWith("$root\\", ignoreCase = true)) &&
+            hint.substringAfterLast('\\').equals(name, ignoreCase = true)
+        ) stat(hint)?.let { return@withShare it }
+        var level = listOf(root)
+        for (depth in 0..MAX_DEPTH) {
+            val next = ArrayList<String>()
+            for (dir in level) {
+                val entries = try {
+                    disk.list(dir)
+                } catch (e: SMBApiException) {
+                    if (dir == root) throw e
+                    continue // sous-dossier illisible : on passe aux autres
+                }
+                for (info in entries) {
+                    val n = info.fileName
+                    if (n == "." || n == ".." || n.startsWith(".") || n.startsWith("@") || n.startsWith("#")) continue
+                    val path = if (dir.isEmpty()) n else "$dir\\$n"
+                    if (info.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L) next += path
+                    else if (n.equals(name, ignoreCase = true)) {
+                        return@withShare RemotePhoto(path, info.endOfFile, info.lastWriteTime.toEpochMillis())
+                    }
+                }
+            }
+            if (next.isEmpty()) break
+            level = next.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        }
+        null
+    }
+
     override suspend fun read(path: String): ByteArray = read(path) {}
 
     override suspend fun readHead(path: String, maxBytes: Int): ByteArray = withShare { disk ->
@@ -253,6 +294,8 @@ class SmbPhotoSource(
 
     companion object {
         private const val READ_CHUNK = 64 * 1024
+        /** Profondeur maximale de sous-dossiers parcourus. */
+        private const val MAX_DEPTH = 15
 
         /** Réglages du client SMB ; [compat] : SMB 2.0/2.1 seulement, sans chiffrement. */
         fun config(compat: Boolean): SmbConfig {

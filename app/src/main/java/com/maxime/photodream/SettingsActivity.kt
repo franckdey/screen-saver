@@ -139,6 +139,20 @@ class SettingsActivity : Activity() {
                 else -> "${it / 60} min"
             }
         }) { prefs.videoMaxSeconds = it })
+        // musique de fond : le fichier musique.mp3 d'un des dossiers réseau, lu en boucle
+        lateinit var musicButton: Button
+        musicButton = cyclerButton(musicLabel()) {
+            save()
+            val folders = (listOf(prefs.address) + prefs.extraFolders.map { it.address }).map { it.trim() }.filter { it.isNotEmpty() }
+            prefs.musicFolder = BackgroundMusic.nextChoice(prefs.musicFolder, folders)
+            musicButton.text = musicLabel()
+        }
+        top.addView(musicButton)
+        top.addView(text(
+            "Mets un fichier nommé « ${BackgroundMusic.FILE_NAME} » dans ce dossier (ou un de ses sous-dossiers) : " +
+                "il est lu en boucle pendant le diaporama, et se tait pendant les vidéos lues avec le son.",
+            14f,
+        ).apply { alpha = 0.7f })
         showFolder = check(top, "Afficher le lieu et la date sur la photo (sinon son dossier et son nom)", prefs.showFolder)
         showClock = check(top, "Afficher l'heure", prefs.showClock)
 
@@ -296,6 +310,24 @@ class SettingsActivity : Activity() {
                     } + web
                 }
                 status.text = status.text.toString() + "\n" + details.joinToString("\n")
+            }
+            // la musique de fond choisie est-elle bien là ?
+            val musicFolder = prefs.musicFolder
+            if (musicFolder.isNotBlank()) {
+                val line = withContext(Dispatchers.IO) {
+                    val src = PhotoRepository.smbSourceFor(prefs, musicFolder)
+                        ?: return@withContext "Musique : adresse non reconnue ($musicFolder)"
+                    try {
+                        src.findFile(BackgroundMusic.FILE_NAME)
+                            ?.let { "Musique : ${it.path.substringAfterLast('\\')} trouvée (${it.path.replace("\\", "/")}, ${it.size / 1024} Ko)" }
+                            ?: "Musique : pas de fichier ${BackgroundMusic.FILE_NAME} dans $musicFolder"
+                    } catch (e: Exception) {
+                        "Musique : échec (${SmbPhotoSource.describe(e)})"
+                    } finally {
+                        runCatching { src.close() }
+                    }
+                }
+                status.text = status.text.toString() + "\n" + line
             }
             Thread { repo.close() }.start()
         }
@@ -512,17 +544,24 @@ class SettingsActivity : Activity() {
 
     private fun <T> cycler(label: String, values: List<T>, initial: T, format: (T) -> String, onChange: (T) -> Unit): View {
         var index = values.indexOf(initial).coerceAtLeast(0)
-        return Button(this).apply {
-            isAllCaps = false
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            text = "$label : ${format(values[index])}"
-            setOnClickListener {
-                index = (index + 1) % values.size
-                text = "$label : ${format(values[index])}"
-                onChange(values[index])
-            }
+        lateinit var b: Button
+        b = cyclerButton("$label : ${format(values[index])}") {
+            index = (index + 1) % values.size
+            b.text = "$label : ${format(values[index])}"
+            onChange(values[index])
         }
+        return b
     }
+
+    /** Un bouton de réglage, aligné à gauche, qui change de valeur à chaque appui. */
+    private fun cyclerButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        isAllCaps = false
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        text = label
+        setOnClickListener { onClick() }
+    }
+
+    private fun musicLabel() = "Musique de fond : " + prefs.musicFolder.ifBlank { "aucune" }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
         text = label
