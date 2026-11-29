@@ -115,6 +115,28 @@ class SmbIntegrationTest {
     }
 
     @Test
+    fun `trouve musique mp3 dans un sous-dossier sans tenir compte des majuscules`() = runTest {
+        SMBClient().use { client ->
+            client.connect(host).use { conn ->
+                val session = conn.authenticate(AuthenticationContext(user, password.toCharArray(), null))
+                (session.connectShare(share) as DiskShare).use { disk ->
+                    if (!disk.folderExists("Vacances\\2019 Corse\\Son")) disk.mkdir("Vacances\\2019 Corse\\Son")
+                    write(disk, "Vacances\\2019 Corse\\Son\\Musique.MP3", jpeg)
+                }
+            }
+        }
+        source().use { src ->
+            val found = src.findFile(BackgroundMusic.FILE_NAME)
+            assertEquals("Vacances\\2019 Corse\\Son\\Musique.MP3", found?.path)
+            assertEquals(jpeg.size.toLong(), found?.size)
+            // la dernière place connue est regardée en premier, et donne le même résultat
+            assertEquals(found, src.findFile(BackgroundMusic.FILE_NAME, hint = found?.path))
+            assertArrayEquals(jpeg, src.read(found!!.path))
+        }
+        source(folder = "Vacances\\@eaDir").use { src -> assertEquals(null, src.findFile(BackgroundMusic.FILE_NAME)) }
+    }
+
+    @Test
     fun `mauvais mot de passe explique clairement`() = runTest {
         source(pass = "faux").use { src ->
             val error = runCatching { src.listPhotos(true) }.exceptionOrNull()!!

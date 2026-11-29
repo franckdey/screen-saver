@@ -189,6 +189,9 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
     /** Vidéo déjà lue jusqu'au bout (ou illisible) : elle reste affichée comme une photo. */
     private var videoDone: LoadedPhoto? = null
 
+    /** Musique de fond (« musique.mp3 » d'un dossier réseau), coupée pendant une vidéo avec le son. */
+    private val music = BackgroundMusic(context, prefs) { showNotice(it, 8_000) }
+
     private var status: String? = "Lecture du dossier réseau… (un gros dossier peut prendre un moment)"
     private var notice: String? = null
     private var noticeUntil = 0L
@@ -279,6 +282,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         val s = MainScope()
         scope = s
         s.launch { start() }
+        music.start(s)
         postInvalidateOnAnimation()
     }
 
@@ -287,6 +291,7 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         scope?.cancel()
         scope = null
         video.stop()
+        music.stop()
         // la déconnexion SMB fait du réseau : jamais sur le fil principal
         Thread { repo.close() }.start()
     }
@@ -1050,11 +1055,14 @@ class SlideshowView(context: Context, private val simple: Boolean = false) : Fra
         val want = videoWanted
         if (want == null) {
             if (video.playing != null) video.stop()
+            music.setSilenced(false)
             return
         }
         if (video.playing !== want) video.start(want, videoRect, videoMuted, videoMaxMs, ::videoEnded)
         video.setPaused(if (simple) player?.paused == true else !selecting && timeline.paused)
         video.tick()
+        // une vidéo avec le son couvre la musique : elle se tait jusqu'à la fin de la vidéo
+        music.setSilenced(!videoMuted && video.playing != null)
     }
 
     /** Vidéo terminée : on passe à la suite ; illisible : elle reste le temps d'une photo. */

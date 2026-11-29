@@ -374,6 +374,21 @@ Le réglage **« Vidéos du NAS »** (partie Diaporama) ajoute les vidéos des d
 
 Changer ce réglage relit le dossier au lancement suivant.
 
+### Musique de fond
+
+Le réglage **« Musique de fond »** (partie Diaporama) lit en boucle un fichier nommé
+**`musique.mp3`** pendant le diaporama (mosaïque, diaporama simple et économiseur d'écran).
+Chaque appui fait défiler : *aucune*, puis chacun des dossiers réseau saisis (le principal et
+les autres, même décochés).
+
+- Le fichier est cherché dans le dossier choisi, puis dans ses sous-dossiers (les moins
+  profonds d'abord), sans tenir compte des majuscules.
+- Il est copié sur l'appareil : au lancement suivant la musique part tout de suite, même si
+  le NAS dort. Il n'est retéléchargé que si sa taille ou sa date a changé sur le NAS.
+- La musique se tait pendant une vidéo lue avec le son, et reprend ensuite. Elle continue
+  pendant une pause (OK). Le volume se règle avec la télécommande.
+- « Tester la connexion » dit si `musique.mp3` a été trouvé, et où.
+
 ---
 
 ## Organisation du code
